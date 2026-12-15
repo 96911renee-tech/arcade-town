@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>小鎮電玩店 — 3D 互動網頁</title>
+
+  <!-- 內嵌空白 SVG 圖示，避免瀏覽器請求不存在的 favicon.ico 產生 404 -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" />
+
+  <!-- 使用本機 importmap 設定 "three"，不走外部 CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js"
+      }
+    }
+  </script>
+
+  <style>
+    /* 全螢幕鎖定捲動與誤觸縮放 */
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141824;
+      font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+    }
+
+    /* 3D 畫布全螢幕容器 */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* 提示文字：電腦在畫面下方中央，手機時移至畫面上方中央 */
+    #prompt-banner {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%);
+      z-index: 10;
+      padding: 10px 22px;
+      border-radius: 999px;
+      background: rgba(16, 18, 30, 0.84);
+      color: #fff6fa;
+      border: 1.5px solid rgba(255, 105, 180, 0.7);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, top 0.2s ease, bottom 0.2s ease;
+      white-space: nowrap;
+    }
+
+    #prompt-banner.visible {
+      opacity: 1;
+    }
+
+    /* 過關橫幅：畫面上方中央 */
+    #clear-banner {
+      position: fixed;
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      z-index: 15;
+      padding: 14px 28px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(42, 16, 78, 0.95), rgba(145, 25, 110, 0.95));
+      color: #ffffff;
+      border: 2px solid #ff79c6;
+      box-shadow: 0 10px 30px rgba(255, 77, 166, 0.42);
+      font-size: 20px;
+      font-weight: 800;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      white-space: nowrap;
+    }
+
+    #clear-banner.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 進出電玩店黑幕 */
+    #fade-overlay {
+      position: fixed;
+      inset: 0;
+      background: #05060a;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 25;
+      transition: opacity 0.35s ease;
+    }
+
+    #fade-overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* 全螢幕蓋在 3D 畫面上方的 p5.js 遊戲 iframe */
+    #game-frame {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: none;
+      z-index: 30;
+      background: #000;
+    }
+
+    #game-frame.active {
+      display: block;
+    }
+
+    /* 手機操作區：左下方向鍵、右下圓形 E 鍵 */
+    #mobile-controls {
+      position: fixed;
+      inset: 0;
+      z-index: 12;
+      pointer-events: none;
+      display: none;
+    }
+
+    .dpad {
+      position: fixed;
+      left: 22px;
+      bottom: 22px;
+      width: 156px;
+      height: 156px;
+      pointer-events: auto;
+    }
+
+    .dpad-btn {
+      position: absolute;
+      width: 50px;
+      height: 50px;
+      border-radius: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      background: rgba(24, 28, 46, 0.8);
+      color: #ffffff;
+      font-size: 20px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+    }
+
+    .dpad-btn:active,
+    .dpad-btn.pressed {
+      background: rgba(255, 105, 180, 0.88);
+      transform: scale(0.95);
+    }
+
+    #btn-up    { left: 53px; top: 0; }
+    #btn-down  { left: 53px; bottom: 0; }
+    #btn-left  { left: 0; top: 53px; }
+    #btn-right { right: 0; top: 53px; }
+
+    #btn-e {
+      position: fixed;
+      right: 26px;
+      bottom: 34px;
+      width: 74px;
+      height: 74px;
+      border-radius: 50%;
+      border: 2.5px solid #ff85c0;
+      background: rgba(110, 26, 130, 0.88);
+      color: #ffffff;
+      font-size: 24px;
+      font-weight: 900;
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 18px rgba(255, 105, 180, 0.45);
+      cursor: pointer;
+    }
+
+    #btn-e:active,
+    #btn-e.pressed {
+      background: #ff4da6;
+      transform: scale(0.94);
+    }
+
+    /* 手機 / 窄螢幕或 F12 觸控模式版面 */
+    @media (max-width: 900px), (pointer: coarse) {
+      #mobile-controls {
+        display: block;
+      }
+      #prompt-banner {
+        bottom: auto;
+        top: 18px;
+        font-size: 14px;
+        padding: 8px 16px;
+      }
+      #clear-banner {
+        top: 64px;
+        font-size: 16px;
+        padding: 10px 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D 小鎮畫布容器 -->
+  <div id="canvas-container"></div>
+
+  <!-- 開門提示文字 -->
+  <div id="prompt-banner">按 E 開門</div>
+
+  <!-- 闖關完成橫幅 -->
+  <div id="clear-banner">闖關完成！得分 0 / 3</div>
+
+  <!-- 進出電玩店轉場黑幕 -->
+  <div id="fade-overlay"></div>
+
+  <!-- 內嵌 game/index.html 的全螢幕 iframe -->
+  <iframe id="game-frame" src="game/index.html" title="p5.js 角色闖關測驗"></iframe>
+
+  <!-- 手機觸控控制按鈕 -->
+  <div id="mobile-controls" aria-label="手機操作按鈕">
+    <div class="dpad">
+      <button id="btn-up" class="dpad-btn" type="button" aria-label="向上">↑</button>
+      <button id="btn-down" class="dpad-btn" type="button" aria-label="向下">↓</button>
+      <button id="btn-left" class="dpad-btn" type="button" aria-label="向左">←</button>
+      <button id="btn-right" class="dpad-btn" type="button" aria-label="向右">→</button>
+    </div>
+    <button id="btn-e" type="button" aria-label="開門">E</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ==========================================
+    // 1. 場景、相機與渲染器初始化
+    // ==========================================
+    const TOWN_SIZE = 40;
+    const HALF_TOWN = TOWN_SIZE / 2;
+
+    const container = document.getElementById('canvas-container');
+    const promptBanner = document.getElementById('prompt-banner');
+    const clearBanner = document.getElementById('clear-banner');
+    const fadeOverlay = document.getElementById('fade-overlay');
+    const gameFrame = document.getElementById('game-frame');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0x87ceeb, 0.011);
+
+    const camera = new THREE.PerspectiveCamera(
+      60,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      150
+    );
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // ==========================================
+    // 2. 光源設定（半球光 + 平行光與陰影）
+    // ==========================================
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x4c7c34, 0.85);
+    hemiLight.position.set(0, 30, 0);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfff5e4, 1.35);
+    dirLight.position.set(18, 28, 16);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 85;
+    const d = 24;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    // ==========================================
+    // 3. 40×40 草地與多條道路
+    // ==========================================
+    const ground = new THREE.Mesh(
+      new THREE.BoxGeometry(TOWN_SIZE, 1, TOWN_SIZE),
+      new THREE.MeshStandardMaterial({ color: 0x56a846, roughness: 0.9 })
+    );
+    ground.position.set(0, -0.5, 0);
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x3b404d, roughness: 0.85 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf7d560, roughness: 0.7 });
+
+    // 建立道路與中心虛線
+    function addRoad(x, z, width, length, isHorizontal = false) {
+      const roadMesh = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, length), roadMat);
+      roadMesh.position.set(x, 0.04, z);
+      roadMesh.receiveShadow = true;
+      scene.add(roadMesh);
+
+      const dashCount = Math.floor((isHorizontal ? width : length) / 3.2);
+      for (let i = 0; i < dashCount; i++) {
+        const offset = -((dashCount - 1) * 3.2) / 2 + i * 3.2;
+        const dash = new THREE.Mesh(
+          isHorizontal
+            ? new THREE.BoxGeometry(1.4, 0.09, 0.18)
+            : new THREE.BoxGeometry(0.18, 0.09, 1.4),
+          stripeMat
+        );
+        dash.position.set(
+          isHorizontal ? x + offset : x,
+          0.045,
+          isHorizontal ? z : z + offset
+        );
+        dash.receiveShadow = true;
+        scene.add(dash);
+      }
+    }
+
+    // 十字主幹道與支線道路
+    addRoad(0, 0, TOWN_SIZE, 5.2, true);
+    addRoad(0, 0, 5.2, TOWN_SIZE, false);
+    addRoad(-10, -11, 16, 4.0, true);
+
+    // ==========================================
+    // 4. 碰撞盒清單（防止穿過房子與樹）
+    // ==========================================
+    const colliders = [];
+
+    function registerCollider(minX, maxX, minZ, maxZ) {
+      colliders.push({ minX, maxX, minZ, maxZ });
+    }
+
+    // ==========================================
+    // 5. 建立彩色房子（方塊主體 + 四角錐屋頂）
+    // ==========================================
+    function createHouse({ x, z, width, depth, height, wallColor, roofColor, rotY = 0 }) {
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+      group.rotation.y = rotY;
+
+      const bodyMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, depth),
+        new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.7 })
+      );
+      bodyMesh.position.y = height / 2;
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      group.add(bodyMesh);
+
+      const roofHeight = Math.max(1.8, width * 0.45);
+      const radius = Math.hypot(width * 0.54, depth * 0.54);
+      const roofMesh = new THREE.Mesh(
+        new THREE.ConeGeometry(radius, roofHeight, 4),
+        new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.75 })
+      );
+      roofMesh.position.y = height + roofHeight / 2;
+      roofMesh.rotation.y = Math.PI / 4;
+      roofMesh.castShadow = true;
+      group.add(roofMesh);
+
+      const winMat = new THREE.MeshStandardMaterial({ color: 0xfff3b0, roughness: 0.4 });
+      const win1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.16), winMat);
+      win1.position.set(-width * 0.24, height * 0.55, depth / 2 + 0.05);
+      group.add(win1);
+
+      const win2 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.16), winMat);
+      win2.position.set(width * 0.24, height * 0.55, depth / 2 + 0.05);
+      group.add(win2);
+
+      scene.add(group);
+
+      const cos = Math.abs(Math.cos(rotY));
+      const sin = Math.abs(Math.sin(rotY));
+      const worldW = width * cos + depth * sin;
+      const worldD = width * sin + depth * cos;
+      registerCollider(x - worldW / 2, x + worldW / 2, z - worldD / 2, z + worldD / 2);
+    }
+
+    createHouse({
+      x: -11,
+      z: -6.5,
+      width: 5.4,
+      depth: 4.8,
+      height: 3.4,
+      wallColor: 0xf4a261,
+      roofColor: 0x9b2226
+    });
+
+    createHouse({
+      x: 10.5,
+      z: -7.5,
+      width: 5.8,
+      depth: 5.0,
+      height: 3.8,
+      wallColor: 0x90be6d,
+      roofColor: 0x277da1
+    });
+
+    createHouse({
+      x: -10.5,
+      z: 9.5,
+      width: 5.2,
+      depth: 4.6,
+      height: 3.2,
+      wallColor: 0xf9c74f,
+      roofColor: 0x6d597a
+    });
+
+    createHouse({
+      x: 11.0,
+      z: 9.5,
+      width: 5.6,
+      depth: 5.0,
+      height: 3.5,
+      wallColor: 0x4ea8de,
+      roofColor: 0xb56576
+    });
+
+    // ==========================================
+    // 6. 建立深紫色電玩店與「GAME 電玩店」招牌
+    // ==========================================
+    const arcadePos = new THREE.Vector3(0, 0, -9.5);
+    const arcadeWidth = 8.4;
+    const arcadeDepth = 6.4;
+    const arcadeHeight = 4.4;
+    const doorWidth = 1.9;
+    const doorHeight = 2.7;
+
+    const arcadeGroup = new THREE.Group();
+    arcadeGroup.position.copy(arcadePos);
+    scene.add(arcadeGroup);
+
+    const purpleWallMat = new THREE.MeshStandardMaterial({
+      color: 0x3b1268,
+      roughness: 0.6
+    });
+
+    // 正面牆分成左右牆與門楣，保留真實門洞
+    const sideWallWidth = (arcadeWidth - doorWidth) / 2;
+    const frontZ = arcadeDepth / 2;
+    const wallThick = 0.4;
+
+    const leftFrontWall = new THREE.Mesh(
+      new THREE.BoxGeometry(sideWallWidth, arcadeHeight, wallThick),
+      purpleWallMat
+    );
+    leftFrontWall.position.set(-(doorWidth / 2 + sideWallWidth / 2), arcadeHeight / 2, frontZ - wallThick / 2);
+    leftFrontWall.castShadow = true;
+    leftFrontWall.receiveShadow = true;
+    arcadeGroup.add(leftFrontWall);
+
+    const rightFrontWall = new THREE.Mesh(
+      new THREE.BoxGeometry(sideWallWidth, arcadeHeight, wallThick),
+      purpleWallMat
+    );
+    rightFrontWall.position.set(doorWidth / 2 + sideWallWidth / 2, arcadeHeight / 2, frontZ - wallThick / 2);
+    rightFrontWall.castShadow = true;
+    rightFrontWall.receiveShadow = true;
+    arcadeGroup.add(rightFrontWall);
+
+    const lintelHeight = arcadeHeight - doorHeight;
+    const frontLintel = new THREE.Mesh(
+      new THREE.BoxGeometry(doorWidth, lintelHeight, wallThick),
+      purpleWallMat
+    );
+    frontLintel.position.set(0, doorHeight + lintelHeight / 2, frontZ - wallThick / 2);
+    frontLintel.castShadow = true;
+    arcadeGroup.add(frontLintel);
+
+    // 後牆、左牆、右牆與店內地板
+    const backWall = new THREE.Mesh(
+      new THREE.BoxGeometry(arcadeWidth, arcadeHeight, wallThick),
+      purpleWallMat
+    );
+    backWall.position.set(0, arcadeHeight / 2, -frontZ + wallThick / 2);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    arcadeGroup.add(backWall);
+
+    const leftSideWall = new THREE.Mesh(
+      new THREE.BoxGeometry(wallThick, arcadeHeight, arcadeDepth),
+      purpleWallMat
+    );
+    leftSideWall.position.set(-arcadeWidth / 2 + wallThick / 2, arcadeHeight / 2, 0);
+    leftSideWall.castShadow = true;
+    leftSideWall.receiveShadow = true;
+    arcadeGroup.add(leftSideWall);
+
+    const rightSideWall = new THREE.Mesh(
+      new THREE.BoxGeometry(wallThick, arcadeHeight, arcadeDepth),
+      purpleWallMat
+    );
+    rightSideWall.position.set(arcadeWidth / 2 - wallThick / 2, arcadeHeight / 2, 0);
+    rightSideWall.castShadow = true;
+    rightSideWall.receiveShadow = true;
+    arcadeGroup.add(rightSideWall);
+
+    const shopFloor = new THREE.Mesh(
+      new THREE.BoxGeometry(arcadeWidth - 0.6, 0.12, arcadeDepth - 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x1d0b36, roughness: 0.5 })
+    );
+    shopFloor.position.set(0, 0.06, 0);
+    shopFloor.receiveShadow = true;
+    arcadeGroup.add(shopFloor);
+
+    // 屋頂四角錐
+    const arcadeRoofHeight = 2.4;
+    const arcadeRoofRadius = Math.hypot(arcadeWidth * 0.54, arcadeDepth * 0.54);
+    const arcadeRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(arcadeRoofRadius, arcadeRoofHeight, 4),
+      new THREE.MeshStandardMaterial({ color: 0x240944, roughness: 0.7 })
+    );
+    arcadeRoof.position.set(0, arcadeHeight + arcadeRoofHeight / 2, 0);
+    arcadeRoof.rotation.y = Math.PI / 4;
+    arcadeRoof.castShadow = true;
+    arcadeGroup.add(arcadeRoof);
+
+    // CanvasTexture 屋頂招牌：霓虹粉紅字「GAME 電玩店」
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 1024;
+    signCanvas.height = 256;
+    const ctx = signCanvas.getContext('2d');
+
+    ctx.fillStyle = '#18052e';
+    ctx.fillRect(0, 0, signCanvas.width, signCanvas.height);
+
+    ctx.strokeStyle = '#ff66cc';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(14, 14, signCanvas.width - 28, signCanvas.height - 28);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#ff2ebf';
+    ctx.shadowBlur = 28;
+    ctx.fillStyle = '#ff69d2';
+    ctx.font = '900 112px "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+    ctx.fillText('GAME 電玩店', signCanvas.width / 2, signCanvas.height / 2 + 4);
+
+    const signTexture = new THREE.CanvasTexture(signCanvas);
+    signTexture.colorSpace = THREE.SRGBColorSpace;
+    signTexture.needsUpdate = true;
+
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTexture,
+      emissiveMap: signTexture,
+      emissive: new THREE.Color(0xff55cc),
+      emissiveIntensity: 0.75,
+      roughness: 0.35
+    });
+
+    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.55, 0.28), signMat);
+    roofSign.position.set(0, arcadeHeight + 0.95, frontZ * 0.55);
+    roofSign.castShadow = true;
+    arcadeGroup.add(roofSign);
+
+    // 門 pivot 設在門邊，開門時繞著門邊轉開
+    const doorPivot = new THREE.Group();
+    doorPivot.position.set(doorWidth / 2, 0, frontZ - 0.12);
+    arcadeGroup.add(doorPivot);
+
+    const doorMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(doorWidth, doorHeight, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x7b2cbf, roughness: 0.45, metalness: 0.15 })
+    );
+    doorMesh.position.set(-doorWidth / 2, doorHeight / 2, 0);
+    doorMesh.castShadow = true;
+    doorPivot.add(doorMesh);
+
+    const handleMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.7, roughness: 0.25 })
+    );
+    handleMesh.position.set(-doorWidth + 0.24, doorHeight * 0.45, 0.11);
+    doorPivot.add(handleMesh);
+
+    // 電玩店碰撞區（保留門洞進出通道）
+    registerCollider(
+      arcadePos.x - arcadeWidth / 2,
+      arcadePos.x - doorWidth / 2,
+      arcadePos.z - arcadeDepth / 2,
+      arcadePos.z + arcadeDepth / 2
+    );
+    registerCollider(
+      arcadePos.x + doorWidth / 2,
+      arcadePos.x + arcadeWidth / 2,
+      arcadePos.z - arcadeDepth / 2,
+      arcadePos.z + arcadeDepth / 2
+    );
+    registerCollider(
+      arcadePos.x - doorWidth / 2,
+      arcadePos.x + doorWidth / 2,
+      arcadePos.z - arcadeDepth / 2,
+      arcadePos.z - arcadeDepth / 2 + 0.8
+    );
+
+    const doorWorldPos = new THREE.Vector3(
+      arcadePos.x,
+      0,
+      arcadePos.z + arcadeDepth / 2 + 0.4
+    );
+
+    // ==========================================
+    // 7. 建立多棵樹
+    // ==========================================
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6f4518, roughness: 0.9 });
+    const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.8 });
+    const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x40916c, roughness: 0.8 });
+
+    function createTree(x, z, scale = 1) {
+      const tree = new THREE.Group();
+      tree.position.set(x, 0, z);
+      tree.scale.setScalar(scale);
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 1.5, 8), trunkMat);
+      trunk.position.y = 0.75;
+      trunk.castShadow = true;
+      tree.add(trunk);
+
+      const crown1 = new THREE.Mesh(new THREE.ConeGeometry(1.35, 2.2, 8), leafMat1);
+      crown1.position.y = 2.3;
+      crown1.castShadow = true;
+      tree.add(crown1);
+
+      const crown2 = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.8, 8), leafMat2);
+      crown2.position.y = 3.35;
+      crown2.castShadow = true;
+      tree.add(crown2);
+
+      scene.add(tree);
+      const r = 0.45 * scale;
+      registerCollider(x - r, x + r, z - r, z + r);
+    }
+
+    const treeSpots = [
+      [-16.5, -15.5, 1.0],
+      [-5.2, -14.5, 0.95],
+      [5.5, -14.0, 1.1],
+      [16.0, -15.0, 1.05],
+      [-16.0, -3.6, 0.9],
+      [15.8, -3.8, 1.0],
+      [-15.5, 4.2, 1.05],
+      [15.5, 4.5, 0.95],
+      [-5.5, 13.5, 1.1],
+      [5.8, 14.0, 1.0],
+      [-16.0, 15.5, 1.0],
+      [16.2, 15.8, 1.1]
+    ];
+    treeSpots.forEach(([tx, tz, sc]) => createTree(tx, tz, sc));
+
+    // ==========================================
+    // 8. 建立主角（方塊身體、球形頭、圓柱手腳、紅帽）
+    // ==========================================
+    const playerRoot = new THREE.Group();
+    playerRoot.position.set(0, 0, 5.5);
+    scene.add(playerRoot);
+
+    const bodyGroup = new THREE.Group();
+    playerRoot.add(bodyGroup);
+
+    const torsoMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.76, 0.95, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x2b6cb0, roughness: 0.6 })
+    );
+    torsoMesh.position.y = 1.25;
+    torsoMesh.castShadow = true;
+    bodyGroup.add(torsoMesh);
+
+    const headMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.38, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xffdcb6, roughness: 0.65 })
+    );
+    headMesh.position.y = 2.1;
+    headMesh.castShadow = true;
+    bodyGroup.add(headMesh);
+
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1a202c });
+    const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), eyeMat);
+    leftEye.position.set(-0.13, 2.14, 0.34);
+    bodyGroup.add(leftEye);
+
+    const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), eyeMat);
+    rightEye.position.set(0.13, 2.14, 0.34);
+    bodyGroup.add(rightEye);
+
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0xe53e3e, roughness: 0.55 });
+    const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.28, 16), hatMat);
+    hatCrown.position.y = 2.48;
+    hatCrown.castShadow = true;
+    bodyGroup.add(hatCrown);
+
+    const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.05, 16), hatMat);
+    hatBrim.position.set(0, 2.36, 0.06);
+    hatBrim.castShadow = true;
+    bodyGroup.add(hatBrim);
+
+    const armMat = new THREE.MeshStandardMaterial({ color: 0x3182ce, roughness: 0.65 });
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-0.52, 1.62, 0);
+    const leftArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.72, 10), armMat);
+    leftArmMesh.position.y = -0.32;
+    leftArmMesh.castShadow = true;
+    leftArmPivot.add(leftArmMesh);
+    bodyGroup.add(leftArmPivot);
+
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.52, 1.62, 0);
+    const rightArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.72, 10), armMat);
+    rightArmMesh.position.y = -0.32;
+    rightArmMesh.castShadow = true;
+    rightArmPivot.add(rightArmMesh);
+    bodyGroup.add(rightArmPivot);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.75 });
+    const leftLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-0.2, 0.78, 0);
+    const leftLegMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.78, 10), legMat);
+    leftLegMesh.position.y = -0.39;
+    leftLegMesh.castShadow = true;
+    leftLegPivot.add(leftLegMesh);
+    bodyGroup.add(leftLegPivot);
+
+    const rightLegPivot = new THREE.Group();
+    rightLegPivot.position.set(0.2, 0.78, 0);
+    const rightLegMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.78, 10), legMat);
+    rightLegMesh.position.y = -0.39;
+    rightLegMesh.castShadow = true;
+    rightLegPivot.add(rightLegMesh);
+    bodyGroup.add(rightLegPivot);
+
+    // ==========================================
+    // 9. 鍵盤與手機按鈕輸入控制
+    // ==========================================
+    const inputState = {
+      up: false,
+      down: false,
+      left: false,
+      right: false
+    };
+
+    let mode = 'free'; // 'free' | 'entering' | 'in_game' | 'exiting'
+    let targetDoorAngle = 0;
+    let walkPhase = 0;
+    let exitTimer = 0;
+    let celebrateTimer = 0;
+    let bannerHideTimer = null;
+
+    function triggerOpenDoorSequence() {
+      if (mode !== 'free') return;
+      const dist = Math.hypot(
+        playerRoot.position.x - doorWorldPos.x,
+        playerRoot.position.z - doorWorldPos.z
+      );
+      if (dist > 2.0) return;
+
+      mode = 'entering';
+      targetDoorAngle = -Math.PI * 0.48;
+      promptBanner.classList.remove('visible');
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (mode === 'in_game') return;
+
+      const key = e.key.toLowerCase();
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) {
+        e.preventDefault();
+      }
+
+      if (key === 'arrowup' || key === 'w') inputState.up = true;
+      if (key === 'arrowdown' || key === 's') inputState.down = true;
+      if (key === 'arrowleft' || key === 'a') inputState.left = true;
+      if (key === 'arrowright' || key === 'd') inputState.right = true;
+
+      if (key === 'e' && !e.repeat) {
+        triggerOpenDoorSequence();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const key = e.key.toLowerCase();
+      if (key === 'arrowup' || key === 'w') inputState.up = false;
+      if (key === 'arrowdown' || key === 's') inputState.down = false;
+      if (key === 'arrowleft' || key === 'a') inputState.left = false;
+      if (key === 'arrowright' || key === 'd') inputState.right = false;
+    });
+
+    function bindHoldButton(id, dirKey) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      const press = (ev) => {
+        ev.preventDefault();
+        if (mode === 'in_game') return;
+        inputState[dirKey] = true;
+        btn.classList.add('pressed');
+      };
+      const release = (ev) => {
+        ev.preventDefault();
+        inputState[dirKey] = false;
+        btn.classList.remove('pressed');
+      };
+      btn.addEventListener('pointerdown', press);
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('pointercancel', release);
+    }
+
+    bindHoldButton('btn-up', 'up');
+    bindHoldButton('btn-down', 'down');
+    bindHoldButton('btn-left', 'left');
+    bindHoldButton('btn-right', 'right');
+
+    const btnE = document.getElementById('btn-e');
+    if (btnE) {
+      btnE.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        btnE.classList.add('pressed');
+        triggerOpenDoorSequence();
+      });
+      const releaseE = () => btnE.classList.remove('pressed');
+      btnE.addEventListener('pointerup', releaseE);
+      btnE.addEventListener('pointerleave', releaseE);
+      btnE.addEventListener('pointercancel', releaseE);
+    }
+
+    // ==========================================
+    // 10. 邊界與碰撞檢測函式
+    // ==========================================
+    const PLAYER_RADIUS = 0.45;
+    const BOUND_LIMIT = HALF_TOWN - 0.8;
+
+    function canMoveTo(nx, nz) {
+      if (nx < -BOUND_LIMIT || nx > BOUND_LIMIT || nz < -BOUND_LIMIT || nz > BOUND_LIMIT) {
+        return false;
+      }
+
+      for (let i = 0; i < colliders.length; i++) {
+        const box = colliders[i];
+        const closestX = Math.max(box.minX, Math.min(nx, box.maxX));
+        const closestZ = Math.max(box.minZ, Math.min(nz, box.maxZ));
+        const dx = nx - closestX;
+        const dz = nz - closestZ;
+        if (dx * dx + dz * dz < PLAYER_RADIUS * PLAYER_RADIUS) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function movePlayerToward(targetX, targetZ, speed, dt) {
+      const dx = targetX - playerRoot.position.x;
+      const dz = targetZ - playerRoot.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.01) return true;
+
+      const step = Math.min(dist, speed * dt);
+      const vx = (dx / dist) * step;
+      const vz = (dz / dist) * step;
+
+      playerRoot.rotation.y = Math.atan2(dx, dz);
+
+      if (canMoveTo(playerRoot.position.x + vx, playerRoot.position.z)) {
+        playerRoot.position.x += vx;
+      }
+      if (canMoveTo(playerRoot.position.x, playerRoot.position.z + vz)) {
+        playerRoot.position.z += vz;
+      }
+
+      walkPhase += dt * 11;
+      return false;
+    }
+
+    // ==========================================
+    // 11. 接收 p5.js 遊戲通關訊息（postMessage）
+    // ==========================================
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || data.type !== 'game-cleared') return;
+
+      const score = typeof data.score === 'number' ? data.score : 0;
+
+      gameFrame.classList.remove('active');
+      fadeOverlay.classList.remove('active');
+
+      playerRoot.position.set(arcadePos.x, 0, arcadePos.z + arcadeDepth / 2 - 0.5);
+      playerRoot.rotation.y = 0;
+      targetDoorAngle = -Math.PI * 0.48;
+      doorPivot.rotation.y = targetDoorAngle;
+
+      mode = 'exiting';
+      exitTimer = 0;
+      celebrateTimer = 0;
+
+      clearBanner.textContent = `闖關完成！得分 ${score} / 3`;
+      clearBanner.classList.add('show');
+      if (bannerHideTimer) clearTimeout(bannerHideTimer);
+      bannerHideTimer = setTimeout(() => {
+        clearBanner.classList.remove('show');
+      }, 4500);
+    });
+
+    // ==========================================
+    // 12. 主動畫迴圈
+    // ==========================================
+    const clock = new THREE.Clock();
+    const cameraOffset = new THREE.Vector3(0, 5.2, 7.2);
+    const lookTarget = new THREE.Vector3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      let isMoving = false;
+      const moveSpeed = 5.6;
+
+      if (mode === 'free') {
+        let moveX = 0;
+        let moveZ = 0;
+        if (inputState.up) moveZ -= 1;
+        if (inputState.down) moveZ += 1;
+        if (inputState.left) moveX -= 1;
+        if (inputState.right) moveX += 1;
+
+        if (moveX !== 0 || moveZ !== 0) {
+          isMoving = true;
+          const len = Math.hypot(moveX, moveZ);
+          const nx = moveX / len;
+          const nz = moveZ / len;
+
+          playerRoot.rotation.y = Math.atan2(nx, nz);
+
+          const stepX = nx * moveSpeed * dt;
+          const stepZ = nz * moveSpeed * dt;
+
+          if (canMoveTo(playerRoot.position.x + stepX, playerRoot.position.z)) {
+            playerRoot.position.x += stepX;
+          }
+          if (canMoveTo(playerRoot.position.x, playerRoot.position.z + stepZ)) {
+            playerRoot.position.z += stepZ;
+          }
+
+          walkPhase += dt * 11;
+        }
+
+        const distToDoor = Math.hypot(
+          playerRoot.position.x - doorWorldPos.x,
+          playerRoot.position.z - doorWorldPos.z
+        );
+        if (distToDoor <= 2.0) {
+          promptBanner.textContent = '按 E 開門';
+          promptBanner.classList.add('visible');
+        } else {
+          promptBanner.classList.remove('visible');
+        }
+      } else if (mode === 'entering') {
+        const insideZ = arcadePos.z + 0.5;
+        const reachedDoor = movePlayerToward(arcadePos.x, doorWorldPos.z, 4.2, dt);
+        if (reachedDoor) {
+          isMoving = true;
+          const step = Math.min(Math.abs(insideZ - playerRoot.position.z), 3.6 * dt);
+          playerRoot.position.z -= step;
+          playerRoot.rotation.y = Math.PI;
+          walkPhase += dt * 11;
+          fadeOverlay.classList.add('active');
+
+          if (playerRoot.position.z <= insideZ + 0.05) {
+            mode = 'in_game';
+            inputState.up = inputState.down = inputState.left = inputState.right = false;
+            gameFrame.classList.add('active');
+            if (gameFrame.contentWindow) {
+              gameFrame.contentWindow.focus();
+            }
+          }
+        } else {
+          isMoving = true;
+        }
+      } else if (mode === 'exiting') {
+        exitTimer += dt;
+        const outsideZ = arcadePos.z + arcadeDepth / 2 + 1.5;
+        if (exitTimer < 0.95) {
+          isMoving = true;
+          const step = Math.min(Math.abs(outsideZ - playerRoot.position.z), 5.2 * dt);
+          playerRoot.position.z += step;
+          playerRoot.rotation.y = 0;
+          walkPhase += dt * 13;
+        } else {
+          celebrateTimer += dt;
+          if (celebrateTimer > 1.35) {
+            targetDoorAngle = 0;
+            bodyGroup.position.y = 0;
+            mode = 'free';
+          }
+        }
+      }
+
+      doorPivot.rotation.y += (targetDoorAngle - doorPivot.rotation.y) * Math.min(1, dt * 8);
+
+      if (mode === 'exiting' && exitTimer >= 0.95 && celebrateTimer <= 1.35) {
+        const jumpProgress = Math.min(1, celebrateTimer / 0.55);
+        const jumpHeight = Math.sin(jumpProgress * Math.PI) * 0.95;
+        bodyGroup.position.y = jumpHeight;
+        leftArmPivot.rotation.x = -Math.PI * 0.85;
+        rightArmPivot.rotation.x = -Math.PI * 0.85;
+        leftLegPivot.rotation.x = -0.25;
+        rightLegPivot.rotation.x = 0.25;
+      } else if (isMoving) {
+        bodyGroup.position.y = Math.abs(Math.sin(walkPhase)) * 0.08;
+        const swing = Math.sin(walkPhase) * 0.72;
+        leftLegPivot.rotation.x = swing;
+        rightLegPivot.rotation.x = -swing;
+        leftArmPivot.rotation.x = -swing * 0.78;
+        rightArmPivot.rotation.x = swing * 0.78;
+      } else {
+        bodyGroup.position.y *= 0.8;
+        leftLegPivot.rotation.x *= 0.8;
+        rightLegPivot.rotation.x *= 0.8;
+        leftArmPivot.rotation.x *= 0.8;
+        rightArmPivot.rotation.x *= 0.8;
+      }
+
+      const desiredCamPos = new THREE.Vector3(
+        playerRoot.position.x + cameraOffset.x,
+        playerRoot.position.y + cameraOffset.y,
+        playerRoot.position.z + cameraOffset.z
+      );
+      camera.position.lerp(desiredCamPos, Math.min(1, dt * 6));
+      lookTarget.set(playerRoot.position.x, playerRoot.position.y + 1.4, playerRoot.position.z);
+      camera.lookAt(lookTarget);
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
